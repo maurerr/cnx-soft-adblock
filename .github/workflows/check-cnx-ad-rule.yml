@@ -1,0 +1,39 @@
+name: Check CNX Software ad rule
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch: {}
+
+jobs:
+  check-rule:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install curl_cffi
+        run: pip install "curl_cffi>=0.10,<1"
+
+      - name: Run unit tests
+        run: python3 -m unittest test_check_cnx_ad_rule.py
+
+      - name: Run rule checker
+        run: python3 check_cnx_ad_rule.py
+
+      - name: Commit any updated rule
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add cnx-software.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: daily cnx-software.com ad rule check"
+            git push
+          else
+            echo "Nothing to commit."
+          fi
