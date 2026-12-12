@@ -42,16 +42,58 @@ class TestCheckCnxAdRule(unittest.TestCase):
         )
         return fetcher, calls, sleeps
 
-    def test_rotated_prefix_rewrites_cleanly_without_false_positives(self):
+    def test_loader_apiclass_from_dynsettings_rewrites_rule(self):
+        """Current AdRotate: client-side loader with randomized apiClass."""
         article_url = "https://www.cnx-software.com/2026/12/04/sample-post/"
+        article_html = """
+        <html><head></head><body>
+            <div class="header-highres"><div class="xsussryb" data-gid="1"></div></div>
+            <div class="xsussryb" data-gid="26"></div>
+            <script id="adrotate-loader-js-extra">
+            var dynSettings = {"apiUrl":"https://www.cnx-software.com/wp-json/adrotate","apiClass":"xsussryb","token":"YhfIwqgLf9Y9"};
+            </script>
+        </body></html>
+        """
+        responses = {
+            mod.WP_API_URL: [SimpleNamespace(status_code=200, text=json.dumps([{"link": article_url}]), headers={})],
+            article_url: [SimpleNamespace(status_code=200, text=article_html, headers={})],
+        }
+        fetcher, _, _ = self._make_fetcher(responses)
+        with tempfile.TemporaryDirectory() as tmp:
+            rules = Path(tmp) / "cnx-software.txt"
+            rules.write_text("cnx-software.com##.grampeg-single\n", encoding="utf-8")
+            rc = mod.run_check(rules_file=rules, fetcher=fetcher)
+            self.assertEqual(rc, 0)
+            self.assertEqual(rules.read_text(encoding="utf-8"), "cnx-software.com##.xsussryb\n")
+
+    def test_loader_placeholder_dom_when_dynsettings_missing(self):
+        article_url = "https://www.cnx-software.com/2026/12/04/placeholders-only/"
+        article_html = """
+        <html><body>
+            <div class="abcxyz" data-gid="1"></div>
+            <div class="abcxyz" data-gid="4"></div>
+        </body></html>
+        """
+        responses = {
+            mod.WP_API_URL: [SimpleNamespace(status_code=200, text=json.dumps([{"link": article_url}]), headers={})],
+            article_url: [SimpleNamespace(status_code=200, text=article_html, headers={})],
+        }
+        fetcher, _, _ = self._make_fetcher(responses)
+        with tempfile.TemporaryDirectory() as tmp:
+            rules = Path(tmp) / "cnx-software.txt"
+            rules.write_text("cnx-software.com##.grampeg-single\n", encoding="utf-8")
+            rc = mod.run_check(rules_file=rules, fetcher=fetcher)
+            self.assertEqual(rc, 0)
+            self.assertEqual(rules.read_text(encoding="utf-8"), "cnx-software.com##.abcxyz\n")
+
+    def test_legacy_css_prefix_still_detected(self):
+        article_url = "https://www.cnx-software.com/2026/12/04/legacy-css/"
         article_html = """
         <html><head><style>
         @media only screen and (max-width: 480px) {
             .xyzabc-col, .xyzabc-dyn, .xyzabc-single { width:100%; }
         }
         </style></head><body>
-            <script id="eio-lazy-load-js"></script>
-            <div class="wpd-thread-wrapper"></div>
             <div class="xyzabc xyzabc-1"><div class="xyzabc-single arampeg-72">Ad</div></div>
         </body></html>
         """
@@ -67,7 +109,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(rules.read_text(encoding="utf-8"), "cnx-software.com##.xyzabc-single\n")
 
-    def test_dom_fallback_when_inline_css_missing(self):
+    def test_legacy_dom_fallback_when_inline_css_missing(self):
         article_url = "https://www.cnx-software.com/2026/12/04/dom-only/"
         article_html = """
         <html><body>
