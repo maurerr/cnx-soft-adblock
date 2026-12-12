@@ -42,7 +42,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
         )
         return fetcher, calls, sleeps
 
-    def test_loader_apiclass_from_dynsettings_rewrites_rule(self):
+    def test_loader_apiclass_from_dynsettings_appends_rule(self):
         """Current AdRotate: client-side loader with randomized apiClass."""
         article_url = "https://www.cnx-software.com/2026/12/04/sample-post/"
         article_html = """
@@ -57,6 +57,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
         responses = {
             mod.WP_API_URL: [SimpleNamespace(status_code=200, text=json.dumps([{"link": article_url}]), headers={})],
             article_url: [SimpleNamespace(status_code=200, text=article_html, headers={})],
+            mod.HOME_URL: [SimpleNamespace(status_code=200, text=article_html, headers={})],
         }
         fetcher, _, _ = self._make_fetcher(responses)
         with tempfile.TemporaryDirectory() as tmp:
@@ -64,7 +65,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
             rules.write_text("cnx-software.com##.grampeg-single\n", encoding="utf-8")
             rc = mod.run_check(rules_file=rules, fetcher=fetcher)
             self.assertEqual(rc, 0)
-            self.assertEqual(rules.read_text(encoding="utf-8"), "cnx-software.com##.xsussryb\n")
+            self.assertEqual(rules.read_text(encoding="utf-8"), "cnx-software.com##.grampeg-single\ncnx-software.com##.xsussryb\n")
 
     def test_loader_placeholder_dom_when_dynsettings_missing(self):
         article_url = "https://www.cnx-software.com/2026/12/04/placeholders-only/"
@@ -77,6 +78,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
         responses = {
             mod.WP_API_URL: [SimpleNamespace(status_code=200, text=json.dumps([{"link": article_url}]), headers={})],
             article_url: [SimpleNamespace(status_code=200, text=article_html, headers={})],
+            mod.HOME_URL: [SimpleNamespace(status_code=200, text=article_html, headers={})],
         }
         fetcher, _, _ = self._make_fetcher(responses)
         with tempfile.TemporaryDirectory() as tmp:
@@ -84,7 +86,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
             rules.write_text("cnx-software.com##.grampeg-single\n", encoding="utf-8")
             rc = mod.run_check(rules_file=rules, fetcher=fetcher)
             self.assertEqual(rc, 0)
-            self.assertEqual(rules.read_text(encoding="utf-8"), "cnx-software.com##.abcxyz\n")
+            self.assertEqual(rules.read_text(encoding="utf-8"), "cnx-software.com##.grampeg-single\ncnx-software.com##.abcxyz\n")
 
     def test_legacy_css_prefix_still_detected(self):
         article_url = "https://www.cnx-software.com/2026/12/04/legacy-css/"
@@ -100,6 +102,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
         responses = {
             mod.WP_API_URL: [SimpleNamespace(status_code=200, text=json.dumps([{"link": article_url}]), headers={})],
             article_url: [SimpleNamespace(status_code=200, text=article_html, headers={})],
+            mod.HOME_URL: [SimpleNamespace(status_code=200, text=article_html, headers={})],
         }
         fetcher, _, _ = self._make_fetcher(responses)
         with tempfile.TemporaryDirectory() as tmp:
@@ -107,7 +110,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
             rules.write_text("cnx-software.com##.grampeg-single\n", encoding="utf-8")
             rc = mod.run_check(rules_file=rules, fetcher=fetcher)
             self.assertEqual(rc, 0)
-            self.assertEqual(rules.read_text(encoding="utf-8"), "cnx-software.com##.xyzabc-single\n")
+            self.assertEqual(rules.read_text(encoding="utf-8"), "cnx-software.com##.grampeg-single\ncnx-software.com##.xyzabc-single\n")
 
     def test_legacy_dom_fallback_when_inline_css_missing(self):
         article_url = "https://www.cnx-software.com/2026/12/04/dom-only/"
@@ -119,6 +122,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
         responses = {
             mod.WP_API_URL: [SimpleNamespace(status_code=200, text=json.dumps([{"link": article_url}]), headers={})],
             article_url: [SimpleNamespace(status_code=200, text=article_html, headers={})],
+            mod.HOME_URL: [SimpleNamespace(status_code=200, text=article_html, headers={})],
         }
         fetcher, _, _ = self._make_fetcher(responses)
         with tempfile.TemporaryDirectory() as tmp:
@@ -126,7 +130,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
             rules.write_text("cnx-software.com##.grampeg-single\n", encoding="utf-8")
             rc = mod.run_check(rules_file=rules, fetcher=fetcher)
             self.assertEqual(rc, 0)
-            self.assertEqual(rules.read_text(encoding="utf-8"), "cnx-software.com##.newad-single\n")
+            self.assertEqual(rules.read_text(encoding="utf-8"), "cnx-software.com##.grampeg-single\ncnx-software.com##.newad-single\n")
 
     def test_existing_rule_kept_when_still_present(self):
         article_url = "https://www.cnx-software.com/2026/12/04/unchanged/"
@@ -134,6 +138,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
         responses = {
             mod.WP_API_URL: [SimpleNamespace(status_code=200, text=json.dumps([{"link": article_url}]), headers={})],
             article_url: [SimpleNamespace(status_code=200, text=article_html, headers={})],
+            mod.HOME_URL: [SimpleNamespace(status_code=200, text=article_html, headers={})],
         }
         fetcher, _, _ = self._make_fetcher(responses)
         with tempfile.TemporaryDirectory() as tmp:
@@ -159,6 +164,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
                 SimpleNamespace(status_code=200, text=json.dumps([{"link": article_url}]), headers={}),
             ],
             article_url: [SimpleNamespace(status_code=200, text=article_html, headers={})],
+            mod.HOME_URL: [SimpleNamespace(status_code=200, text=article_html, headers={})],
         }
         fetcher, calls, sleeps = self._make_fetcher(responses)
         with tempfile.TemporaryDirectory() as tmp:
@@ -212,6 +218,7 @@ class TestCheckCnxAdRule(unittest.TestCase):
         responses = {
             mod.WP_API_URL: [SimpleNamespace(status_code=200, text=json.dumps([{"link": article_url}]), headers={})],
             article_url: [SimpleNamespace(status_code=200, text=article_html, headers={})],
+            mod.HOME_URL: [SimpleNamespace(status_code=200, text=article_html, headers={})],
         }
         fetcher, _, _ = self._make_fetcher(responses)
         with tempfile.TemporaryDirectory() as tmp:
@@ -221,6 +228,84 @@ class TestCheckCnxAdRule(unittest.TestCase):
             rc = mod.run_check(rules_file=rules, fetcher=fetcher)
             self.assertEqual(rc, 1)
             self.assertEqual(rules.read_text(encoding="utf-8"), original)
+
+
+    def _run_two_pages(self, home_class, article_class, original):
+        article_url = "https://www.cnx-software.com/2026/12/12/two-pages/"
+
+        def page(cls):
+            text = f'<div class="{cls}" data-gid="1"></div>'
+            return SimpleNamespace(status_code=200, text=text, headers={})
+
+        responses = {
+            mod.WP_API_URL: [SimpleNamespace(status_code=200, text=json.dumps([{"link": article_url}]), headers={})],
+            mod.HOME_URL: [page(home_class)],
+            article_url: [page(article_class)],
+        }
+        fetcher, _, _ = self._make_fetcher(responses)
+        with tempfile.TemporaryDirectory() as tmp:
+            rules = Path(tmp) / "cnx-software.txt"
+            rules.write_text(original, encoding="utf-8")
+            rc = mod.run_check(rules_file=rules, fetcher=fetcher)
+            return rc, rules.read_text(encoding="utf-8")
+
+    def test_homepage_class_added_when_article_class_already_listed(self):
+        rc, text = self._run_two_pages("aeolhjoa", "xsussryb", "cnx-software.com##.xsussryb\n")
+        self.assertEqual(rc, 0)
+        self.assertEqual(text, "cnx-software.com##.xsussryb\ncnx-software.com##.aeolhjoa\n")
+
+    def test_hand_written_lines_survive_append(self):
+        original = "! comment\n||menu.cnx-software.com^"
+        rc, text = self._run_two_pages("abcdef", "abcdef", original)
+        self.assertEqual(rc, 0)
+        self.assertEqual(text, original + "\ncnx-software.com##.abcdef\n")
+
+    def test_either_page_failing_returns_nonzero_and_preserves_rules(self):
+        article_url = "https://www.cnx-software.com/2026/12/12/partial/"
+        ok = SimpleNamespace(status_code=200, text='<div class="abcdef" data-gid="1"></div>', headers={})
+        bad = SimpleNamespace(status_code=403, text="blocked", headers={})
+        for failing in (mod.HOME_URL, article_url):
+            with self.subTest(failing=failing), tempfile.TemporaryDirectory() as tmp:
+                responses = {
+                    mod.WP_API_URL: [SimpleNamespace(status_code=200, text=json.dumps([{"link": article_url}]), headers={})],
+                    mod.HOME_URL: [ok],
+                    article_url: [ok],
+                }
+                responses[failing] = [bad]
+                fetcher, _, _ = self._make_fetcher(responses)
+                rules = Path(tmp) / "cnx-software.txt"
+                rules.write_bytes(b"cnx-software.com##.old\n")
+                self.assertEqual(mod.run_check(rules_file=rules, fetcher=fetcher), 1)
+                self.assertEqual(rules.read_bytes(), b"cnx-software.com##.old\n")
+
+    def test_other_domain_rule_does_not_count_as_coverage(self):
+        rc, text = self._run_two_pages("abcdef", "abcdef", "example.com##.abcdef\n")
+        self.assertEqual(rc, 0)
+        self.assertEqual(text, "example.com##.abcdef\ncnx-software.com##.abcdef\n")
+
+    def test_generic_and_multi_domain_rules_count_as_coverage(self):
+        for original in (
+            "##.abcdef\n",
+            "*##.abcdef\n",
+            "www.cnx-software.com##.abcdef\n",
+            "cnx-software.*##.abcdef\n",
+            "example.com,cnx-software.com##.abcdef\n",
+        ):
+            with self.subTest(original=original):
+                self.assertEqual(self._run_two_pages("abcdef", "abcdef", original), (0, original))
+
+    def test_empty_rules_file_gets_valid_rule(self):
+        rc, text = self._run_two_pages("abcdef", "abcdef", "")
+        self.assertEqual((rc, text), (0, "cnx-software.com##.abcdef\n"))
+
+    def test_append_preserves_crlf_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rules = Path(tmp) / "cnx-software.txt"
+            for original in (b"! note\r\n", b"! note\r\n||x.example^"):
+                rules.write_bytes(original)
+                mod.append_rules(rules, {".abcdef"})
+                sep = b"" if original.endswith(b"\n") else b"\r\n"
+                self.assertEqual(rules.read_bytes(), original + sep + b"cnx-software.com##.abcdef\r\n")
 
 
 if __name__ == "__main__":

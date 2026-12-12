@@ -2,18 +2,20 @@
 """
 check_cnx_ad_rule.py
 
-Fetches the latest article on cnx-software.com using curl_cffi (Chrome TLS /
-HTTP/2 impersonation) and verifies that the cosmetic-filter selectors in
-cnx-software.txt are still present on the page.
+Fetches the homepage and the latest article on cnx-software.com using curl_cffi
+(Chrome TLS / HTTP/2 impersonation), detects the active AdRotate markers on both,
+and appends any selector not yet listed to cnx-software.txt. Existing lines are
+never removed or rewritten: cached pages may still serve older class names, and
+hand-written rules and comments must survive.
 
-If the existing rule is missing or stale, detects the active AdRotate marker
-and updates cnx-software.txt. Detection covers:
+Detection covers:
 
 * Client-side loader (current): randomized apiClass on placeholder divs
   (e.g. <div class="xsussryb" data-gid="1">) from dynSettings / DOM.
 * Legacy server-rendered wrappers: .<prefix>-single from inline CSS or DOM.
 
-Exit codes: 0 = OK (unchanged or updated), 1 = error.
+Exit codes: 0 = OK (unchanged or updated), 1 = error (a page could not be fetched,
+or no marker was detected on either page).
 """
 
 import json
@@ -28,6 +30,8 @@ from typing import Callable
 from curl_cffi import requests as curl_requests
 
 DOMAIN = "cnx-software.com"
+# uBlock scopes that apply to the pages fetched here (all on www).
+COVERING_SCOPES = {"*", DOMAIN, f"www.{DOMAIN}", "cnx-software.*"}
 HOME_URL = f"https://www.{DOMAIN}/"
 WP_API_URL = f"{HOME_URL}wp-json/wp/v2/posts?per_page=1&_fields=link"
 FEED_URL = f"{HOME_URL}feed/"
@@ -40,7 +44,7 @@ MAX_RETRIES = 4
 BASE_BACKOFF_S = 5.0
 
 CSS_IDENT = re.compile(r"^-?[A-Za-z_][\w\-]*$")
-RULE_RE = re.compile(r"^\s*[\w.\-,]*##(?P<sel>[#.][\w\-]+)\s*$")
+RULE_RE = re.compile(r"^\s*(?P<domains>[\w.\-,*]*)##(?P<sel>[#.][\w\-]+)\s*$")
 ARTICLE_URL_RE = re.compile(
     r"https://www\.cnx-software\.com/20\d{2}/\d{2}/\d{2}/[^/?#\"'<>]+/?"
 )
@@ -73,7 +77,6 @@ PLACEHOLDER_CLASS_RE_REV = re.compile(
     r"""<div\s+[^>]*\bdata-(?:gid|aid)=["']\d+["'][^>]*\bclass=["']([a-zA-Z_][\w\-]*)["']""",
     re.IGNORECASE,
 )
-ATTR_RE = re.compile(r'\b(id|class)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', re.IGNORECASE)
 
 
 def log(msg: str) -> None:
@@ -195,17 +198,6 @@ def latest_article_url(fetch_fn: Callable[[str], str]) -> str:
     raise RuntimeError("Could not locate latest article URL")
 
 
-def all_selectors_in_html(html: str) -> set[str]:
-    found: set[str] = set()
-    for attr_type, dq_val, sq_val in ATTR_RE.findall(html):
-        values = dq_val or sq_val
-        prefix = "#" if attr_type.lower() == "id" else "."
-        for token in values.split():
-            if CSS_IDENT.match(token):
-                found.add(f"{prefix}{token}")
-    return found
-
-
 def detect_adrotate_selectors(html: str) -> set[str]:
     """Return cosmetic selectors that hide current AdRotate ad slots.
 
@@ -253,16 +245,25 @@ def read_current_rules(path: Path) -> set[str]:
             if not line or line.startswith("!"):
                 continue
             m = RULE_RE.match(line)
-            if m:
+            if not m:
+                continue
+            # Only generic rules, or ones scoped to this site, count as coverage.
+            domains = m.group("domains")
+            if not domains or COVERING_SCOPES.intersection(domains.split(",")):
                 rules.add(m.group("sel"))
     except FileNotFoundError:
         pass
     return rules
 
 
-def write_rules(path: Path, selectors: set[str]) -> None:
-    content = "".join(f"{DOMAIN}##{sel}\n" for sel in sorted(selectors))
-    path.write_text(content, encoding="utf-8")
+def append_rules(path: Path, selectors: set[str]) -> None:
+    """Append rules for selectors without touching existing bytes."""
+    existing = path.read_bytes() if path.exists() else b""
+    newline = "\r\n" if b"\r\n" in existing else "\n"
+    prefix = newline if existing and not existing.endswith(b"\n") else ""
+    lines = "".join(f"{DOMAIN}##{sel}{newline}" for sel in sorted(selectors))
+    with path.open("ab") as fh:
+        fh.write((prefix + lines).encode("utf-8"))
 
 
 def run_check(rules_file: Path = RULES_FILE, fetcher: HttpFetcher | None = None) -> int:
@@ -273,24 +274,26 @@ def run_check(rules_file: Path = RULES_FILE, fetcher: HttpFetcher | None = None)
         article_url = latest_article_url(fetcher.fetch)
         log(f"Latest article: {article_url}")
 
-        article_html = fetcher.fetch(article_url)
-        present = all_selectors_in_html(article_html)
-        detected = detect_adrotate_selectors(article_html)
+        detected: set[str] = set()
+        for url in (HOME_URL, article_url):
+            # A failed fetch raises: never report success with a page unchecked.
+            detected |= detect_adrotate_selectors(fetcher.fetch(url))
         current = read_current_rules(rules_file)
 
         log(f"Current rule selectors: {sorted(current)}")
         log(f"Detected AdRotate selectors: {sorted(detected)}")
 
-        if current and current <= present:
-            log("Existing rules still valid, no change needed.")
-            return 0
-
         if not detected:
-            log(f"ERROR: existing rules missing/stale and no AdRotate selectors detected; leaving {rules_file.name} unchanged.")
+            log(f"ERROR: no AdRotate selectors detected; leaving {rules_file.name} unchanged.")
             return 1
 
-        log(f"Existing rules missing or stale, rewriting {rules_file.name}")
-        write_rules(rules_file, detected)
+        new = detected - current
+        if not new:
+            log("All detected selectors are already covered.")
+            return 0
+
+        log(f"Appending {sorted(new)} to {rules_file.name}")
+        append_rules(rules_file, new)
         return 0
     except Exception as exc:  # noqa: BLE001
         log(f"ERROR: {type(exc).__name__}: {exc}")
