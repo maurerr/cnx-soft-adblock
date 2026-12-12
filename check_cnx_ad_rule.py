@@ -6,8 +6,12 @@ Fetches the latest article on cnx-software.com using curl_cffi (Chrome TLS /
 HTTP/2 impersonation) and verifies that the cosmetic-filter selectors in
 cnx-software.txt are still present on the page.
 
-If the existing rule is missing or stale, detects the active AdRotate CSS/DOM
-wrapper class (.<prefix>-single) and updates cnx-software.txt.
+If the existing rule is missing or stale, detects the active AdRotate marker
+and updates cnx-software.txt. Detection covers:
+
+* Client-side loader (current): randomized apiClass on placeholder divs
+  (e.g. <div class="xsussryb" data-gid="1">) from dynSettings / DOM.
+* Legacy server-rendered wrappers: .<prefix>-single from inline CSS or DOM.
 
 Exit codes: 0 = OK (unchanged or updated), 1 = error.
 """
@@ -41,8 +45,7 @@ ARTICLE_URL_RE = re.compile(
     r"https://www\.cnx-software\.com/20\d{2}/\d{2}/\d{2}/[^/?#\"'<>]+/?"
 )
 
-# AdRotate Pro emits an inline responsive rule and nested wrapper divs using
-# its randomized class prefix, e.g.:
+# Legacy AdRotate Pro: inline responsive rule + nested wrapper divs, e.g.:
 #   .grampeg-col, .grampeg-dyn, .grampeg-single { width:100%; ... }
 #   <div class="grampeg grampeg-1"><div class="grampeg-single arampeg-72">
 ADROTATE_CSS_RE = re.compile(
@@ -50,6 +53,25 @@ ADROTATE_CSS_RE = re.compile(
 )
 ADROTATE_DOM_RE = re.compile(
     r'class="([a-z][a-z0-9_-]*)\s+\1-\d+"[^>]*>\s*<div\s+class="\1-single\b'
+)
+# Current AdRotate Pro: client-side loader. Placeholders are empty divs with a
+# randomized apiClass (from dynSettings) and data-gid / data-aid attributes.
+# Hiding that class removes ad slots before content is injected.
+DYNSETTINGS_RE = re.compile(
+    r"""var\s+dynSettings\s*=\s*\{[^}]*"apiClass"\s*:\s*"([a-zA-Z_][\w\-]*)"[^}]*\}""",
+    re.DOTALL,
+)
+DYNSETTINGS_RE_ALT = re.compile(
+    r"""var\s+dynSettings\s*=\s*\{[^}]*'apiClass'\s*:\s*'([a-zA-Z_][\w\-]*)'[^}]*\}""",
+    re.DOTALL,
+)
+PLACEHOLDER_CLASS_RE = re.compile(
+    r"""<div\s+[^>]*\bclass=["']([a-zA-Z_][\w\-]*)["'][^>]*\bdata-(?:gid|aid)=["']\d+["']""",
+    re.IGNORECASE,
+)
+PLACEHOLDER_CLASS_RE_REV = re.compile(
+    r"""<div\s+[^>]*\bdata-(?:gid|aid)=["']\d+["'][^>]*\bclass=["']([a-zA-Z_][\w\-]*)["']""",
+    re.IGNORECASE,
 )
 ATTR_RE = re.compile(r'\b(id|class)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', re.IGNORECASE)
 
@@ -185,14 +207,42 @@ def all_selectors_in_html(html: str) -> set[str]:
 
 
 def detect_adrotate_selectors(html: str) -> set[str]:
-    prefixes = set(ADROTATE_CSS_RE.findall(html))
-    if not prefixes:
-        prefixes = set(ADROTATE_DOM_RE.findall(html))
-    return {
-        f".{prefix}-single"
-        for prefix in prefixes
-        if CSS_IDENT.match(f"{prefix}-single")
-    }
+    """Return cosmetic selectors that hide current AdRotate ad slots.
+
+    Prefers the client-side loader apiClass (placeholder divs). Falls back to
+    legacy .<prefix>-single markers from inline CSS or nested DOM wrappers.
+    """
+    selectors: set[str] = set()
+
+    # 1) dynSettings.apiClass (authoritative for current loader)
+    for pattern in (DYNSETTINGS_RE, DYNSETTINGS_RE_ALT):
+        m = pattern.search(html)
+        if m:
+            cls = m.group(1)
+            if CSS_IDENT.match(cls):
+                selectors.add(f".{cls}")
+            break
+
+    # 2) Placeholder divs with data-gid / data-aid (same class as apiClass)
+    if not selectors:
+        classes: set[str] = set()
+        for pattern in (PLACEHOLDER_CLASS_RE, PLACEHOLDER_CLASS_RE_REV):
+            classes.update(pattern.findall(html))
+        for cls in classes:
+            if CSS_IDENT.match(cls):
+                selectors.add(f".{cls}")
+
+    # 3) Legacy server-rendered .<prefix>-single wrappers
+    if not selectors:
+        prefixes = set(ADROTATE_CSS_RE.findall(html))
+        if not prefixes:
+            prefixes = set(ADROTATE_DOM_RE.findall(html))
+        for prefix in prefixes:
+            sel = f".{prefix}-single"
+            if CSS_IDENT.match(f"{prefix}-single"):
+                selectors.add(sel)
+
+    return selectors
 
 
 def read_current_rules(path: Path) -> set[str]:
