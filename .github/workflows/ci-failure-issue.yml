@@ -1,0 +1,48 @@
+name: CI failure issue
+
+# Open (or update) an issue when a scheduled workflow fails,
+# so unattended failures are not missed.
+on:
+  workflow_run:
+    workflows: ["Check CNX Software ad rule"]
+    types: [completed]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: ci-failure-${{ github.event.workflow_run.name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  open-issue:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open or update failure issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          WF_NAME: ${{ github.event.workflow_run.name }}
+          WF_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WF_EVENT: ${{ github.event.workflow_run.event }}
+          WF_SHA: ${{ github.event.workflow_run.head_sha }}
+          WF_URL: ${{ github.event.workflow_run.html_url }}
+          WF_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          title="CI failure: $WF_NAME on $WF_BRANCH"
+          body="Workflow **$WF_NAME** failed on branch \`$WF_BRANCH\` (event: $WF_EVENT, attempt $WF_ATTEMPT, commit $WF_SHA).
+
+          Run: $WF_URL
+
+          Close this issue once the workflow is green again; further failures will be added as comments while it stays open."
+          gh label create ci-failure --color B60205 --description "Scheduled workflow failure" --force
+          existing="$(gh issue list --state open --label ci-failure --limit 100 --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "Failed again (event: $WF_EVENT, attempt $WF_ATTEMPT, commit $WF_SHA): $WF_URL"
+          else
+            gh issue create --title "$title" --label ci-failure --body "$body"
+          fi
